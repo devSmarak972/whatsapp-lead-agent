@@ -1,0 +1,1327 @@
+{
+  "name": "Harbor & Key: WhatsApp Lead Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "messages"
+        ]
+      },
+      "id": "0ae3633f-1c6a-5b9b-9760-75b5801a487b",
+      "name": "WhatsApp Trigger",
+      "type": "n8n-nodes-base.whatsAppTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "credentials": {
+        "whatsAppTriggerApi": {
+          "id": "REPLACE_ME",
+          "name": "WhatsApp OAuth account"
+        }
+      },
+      "webhookId": "acdf79fc-b428-5e83-89be-888e37bc7d9b"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "harbor-key-lead",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "9a2febfb-2388-5083-a2fc-008a2007e463",
+      "name": "Simulator Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        220
+      ],
+      "webhookId": "68c2cf01-2b9d-5984-a01d-7a9bf162b62f"
+    },
+    {
+      "parameters": {
+        "jsCode": "// One shape for both triggers: { phone, text, profileName, source }\nreturn $input.all().flatMap((item) => {\n  const j = item.json;\n  if (j.body && (j.body.text !== undefined || j.body.phone)) {\n    return [{ json: { phone: String(j.body.phone || '').replace(/[^\\d+]/g, ''), text: String(j.body.text || '').slice(0, 1000), profileName: j.body.name || '', source: 'simulator' } }];\n  }\n  const msg = (j.messages || [])[0];\n  if (!msg) return []; // status updates (delivered, read) carry no message\n  const text = msg.type === 'text' ? msg.text.body : msg.type === 'interactive' ? (msg.interactive.button_reply || msg.interactive.list_reply || {}).title : '';\n  return [{ json: { phone: msg.from, text: String(text || '').slice(0, 1000), profileName: ((j.contacts || [])[0] || {}).profile?.name || '', source: 'whatsapp' } }];\n});",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "25f0f15f-4201-5bc4-86ba-d97054f6a2ef",
+      "name": "Normalize Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "phone",
+              "lookupValue": "={{ $json.phone }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ece2cae0-6b4d-524f-a2b6-fcfb80e7846c",
+      "name": "Find Lead",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        480,
+        100
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "Google Sheets account"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "const msg = $('Normalize Message').first().json;\nconst row = $input.first().json || {};\nconst lead = { intent: row.intent || null, area: row.area || null, budget: row.budget ? Number(row.budget) : null, timeline: row.timeline || null, name: row.name || null };\nconst system = `You qualify property leads for Harbor & Key Properties, a real estate agency in Dubai.\nReturn only JSON with keys: intent (\"buy\"|\"rent\"|null), area, budget (number in AED), timeline, name,\nslotChoice (1, 2, 3 or null, only if offered slots are listed and the customer picks one),\nwantsHuman (true if they ask for a person or are upset), confident (false if unclear).\nOnly fill fields the message states.`;\nreturn [{ json: {\n  ...msg,\n  lead,\n  stage: row.stage || 'qualifying',\n  offeredSlots: row.offered_slots ? JSON.parse(row.offered_slots) : [],\n  body: {\n    model: $env.OPENAI_MODEL || 'gpt-4o-mini',\n    temperature: 0,\n    response_format: { type: 'json_object' },\n    messages: [\n      { role: 'system', content: system },\n      { role: 'user', content: JSON.stringify({ known: lead, stage: row.stage || 'qualifying', offeredSlots: row.offered_slots || '[]', message: msg.text }) },\n    ],\n  },\n} }];",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "ba7f75e8-f22d-5e05-b019-01c5f84ca773",
+      "name": "Build LLM Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.OPENAI_BASE_URL || 'https://api.openai.com/v1') + '/chat/completions' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "6f14c42b-de19-5f21-b165-7adc33c6976f",
+      "name": "LLM Qualify",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        100
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "LLM API key (Authorization: Bearer ...)"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "Any OpenAI-compatible endpoint. Set OPENAI_BASE_URL and OPENAI_MODEL as n8n environment variables."
+    },
+    {
+      "parameters": {
+        "jsCode": "const ctx = $('Build LLM Request').first().json;\nlet out = {};\ntry { out = JSON.parse($input.first().json.choices[0].message.content); } catch (e) { out = { confident: false }; }\nconst lead = { ...ctx.lead };\nfor (const k of ['intent', 'area', 'timeline', 'name']) if (typeof out[k] === 'string' && out[k].trim()) lead[k] = out[k].trim().slice(0, 60);\nif (!['buy', 'rent'].includes(lead.intent)) lead.intent = ctx.lead.intent;\nif (Number(out.budget) >= 1000) lead.budget = Math.round(Number(out.budget));\n\nconst asksHuman = /\\b(human|person|agent|someone|speak|talk to|call me|manager)\\b/i.test(ctx.text);\nconst order = ['intent', 'area', 'budget', 'timeline', 'name'];\nconst missing = order.find((k) => lead[k] == null);\nconst questions = {\n  intent: 'Are you looking to buy or rent?',\n  area: 'Which area of Dubai? For example Dubai Marina, Downtown, JVC or Business Bay.',\n  budget: lead.intent === 'rent' ? 'What is your yearly rent budget in AED?' : 'What is your budget in AED?',\n  timeline: 'When do you want to move in? For example ASAP, next month or in 3 months.',\n  name: 'Last one. What name should I put the viewing under?',\n};\n\nlet action, reply = '', slot = null;\nif (ctx.stage === 'handover') { action = 'reply'; reply = 'Thanks. An agent has your details and will reply here shortly.'; }\nelse if (out.wantsHuman || asksHuman || out.confident === false) { action = 'handover'; }\nelse if (ctx.stage === 'offered') {\n  slot = ctx.offeredSlots.find((s) => s.id === Number(out.slotChoice)) || null;\n  action = slot ? 'book' : 'reoffer';\n} else if (ctx.stage === 'booked') { action = 'reply'; reply = 'You are booked. Reply \"agent\" any time to talk to a person.'; }\nelse if (missing) { action = 'reply'; reply = questions[missing]; }\nelse { action = 'offer'; }\n\nreturn [{ json: { ...ctx, body: undefined, lead, action, reply, slot, handoverReason: action === 'handover' ? (out.confident === false ? 'model unsure' : 'customer asked') : null } }];",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "93c5e3d1-1521-53a1-ace6-051593b62617",
+      "name": "Decide Action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ ...$('Build LLM Request').first().json, body: undefined, action: 'handover', handoverReason: 'LLM error: ' + ($json.error?.message || 'unknown') }) }}",
+        "options": {}
+      },
+      "id": "e47cdef9-0bf8-5787-9c9c-104c2ac07c60",
+      "name": "LLM Failed: Fallback",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1200,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ ...$('Normalize Message').first().json, lead: {}, action: 'handover', handoverReason: 'Google Sheets error: ' + ($json.error?.message || 'unknown') }) }}",
+        "options": {}
+      },
+      "id": "4784e93e-c815-5026-8f5d-40545f6bc2f2",
+      "name": "Sheets Failed: Fallback",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        720,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "phone"
+          ],
+          "value": {
+            "phone": "={{ $json.phone }}",
+            "name": "={{ $json.lead.name || $json.profileName }}",
+            "intent": "={{ $json.lead.intent }}",
+            "area": "={{ $json.lead.area }}",
+            "budget": "={{ $json.lead.budget }}",
+            "timeline": "={{ $json.lead.timeline }}",
+            "last_message": "={{ $json.text }}",
+            "updated_at": "={{ $now.toISO() }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "a94fb640-b4fd-5031-93a9-e1821c94926e",
+      "name": "Save Lead",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1440,
+        100
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "Continues on error so the customer still gets an answer. Failures show in the execution log."
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "a9b7487d-a75a-5959-bfe4-731f2f4f8922",
+                    "leftValue": "={{ $('Decide Action').first().json.action }}",
+                    "rightValue": "reply",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reply"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "02bfba9b-7770-53ac-a1e7-321741b136c1",
+                    "leftValue": "={{ $('Decide Action').first().json.action }}",
+                    "rightValue": "offer",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "offer"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c0f01760-4f9c-53e8-9896-c6c5e21edd15",
+                    "leftValue": "={{ $('Decide Action').first().json.action }}",
+                    "rightValue": "reoffer",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reoffer"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "ae9a4f84-fb32-5419-a33c-2815e5abd216",
+                    "leftValue": "={{ $('Decide Action').first().json.action }}",
+                    "rightValue": "book",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "book"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "1704d97a-43da-5874-b731-cdfe5848176d",
+                    "leftValue": "={{ $('Decide Action').first().json.action }}",
+                    "rightValue": "handover",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "handover"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "bd1a48ba-c1a1-5a1f-894c-6514c8676b78",
+      "name": "Route Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1680,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ phone: $('Decide Action').first().json.phone, source: $('Decide Action').first().json.source, text: $('Decide Action').first().json.reply }) }}",
+        "options": {}
+      },
+      "id": "ec858306-eaad-53f4-9a91-81154f650e91",
+      "name": "Reply: Question",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1920,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "calendar": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_CALENDAR_ID@group.calendar.google.com"
+        },
+        "returnAll": true,
+        "options": {
+          "timeMin": "={{ $now.plus({days:1}).startOf('day').toISO() }}",
+          "timeMax": "={{ $now.plus({days:7}).endOf('day').toISO() }}",
+          "singleEvents": true
+        }
+      },
+      "id": "c3c6a828-8b41-5a13-9913-68643c216f33",
+      "name": "Get Busy Times",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        1920,
+        0
+      ],
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "Google Calendar account"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Viewing slots 11:00 and 16:00 Dubai time, skipping Sundays and anything that overlaps a calendar event.\nconst ctx = $('Decide Action').first().json;\nconst busy = $input.all().map((i) => i.json).filter((e) => e.start).map((e) => [new Date(e.start.dateTime || e.start.date), new Date(e.end.dateTime || e.end.date)]);\nconst days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];\nconst months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];\nconst local = new Date(Date.now() + 4 * 3600e3);\nconst slots = [];\nfor (let d = 1; d < 14 && slots.length < 3; d++) {\n  const day = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + d));\n  if (day.getUTCDay() === 0) continue;\n  for (const h of [11, 16]) {\n    const start = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), h - 4));\n    const end = new Date(start.getTime() + 3600e3);\n    if (slots.length >= 3 || busy.some(([s, e]) => s < end && e > start)) continue;\n    slots.push({ id: slots.length + 1, start: start.toISOString(), end: end.toISOString(), label: `${days[day.getUTCDay()]} ${day.getUTCDate()} ${months[day.getUTCMonth()]}, ${h}:00` });\n  }\n}\nconst list = slots.map((s) => `${s.id}. ${s.label}`).join('\\n');\nreturn [{ json: { phone: ctx.phone, source: ctx.source, slots, offered_slots: JSON.stringify(slots), text: `Thanks ${ctx.lead.name}. I can book a viewing at one of these times:\\n${list}\\nReply with 1, 2 or 3.` } }];",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "5a1103b6-4cbb-5ebe-a8e5-c6e09888afb7",
+      "name": "Pick Free Slots",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2160,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "phone"
+          ],
+          "value": {
+            "phone": "={{ $json.phone }}",
+            "stage": "offered",
+            "offered_slots": "={{ $json.offered_slots }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "74882c3d-78fc-5c95-95cd-0876a5cda4b6",
+      "name": "Save Offered Slots",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2400,
+        0
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ phone: $('Pick Free Slots').first().json.phone, source: $('Pick Free Slots').first().json.source, text: $('Pick Free Slots').first().json.text }) }}",
+        "options": {}
+      },
+      "id": "8e896208-7712-5f4d-a333-0fa5d58ee13c",
+      "name": "Reply: Slots",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2640,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "calendar": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_CALENDAR_ID@group.calendar.google.com"
+        },
+        "start": "={{ $('Decide Action').first().json.slot.start }}",
+        "end": "={{ $('Decide Action').first().json.slot.end }}",
+        "additionalFields": {
+          "summary": "={{ 'Viewing: ' + $('Decide Action').first().json.lead.name + ' (' + $('Decide Action').first().json.lead.intent + ', ' + $('Decide Action').first().json.lead.area + ')' }}",
+          "description": "={{ 'Phone: ' + $('Decide Action').first().json.phone + '\\nBudget: AED ' + $('Decide Action').first().json.lead.budget + '\\nTimeline: ' + $('Decide Action').first().json.lead.timeline }}"
+        }
+      },
+      "id": "92d15ef3-3fc1-52d4-a26e-f77d7f0e260f",
+      "name": "Book Viewing",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        1920,
+        220
+      ],
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "Google Calendar account"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "phone"
+          ],
+          "value": {
+            "phone": "={{ $('Decide Action').first().json.phone }}",
+            "stage": "booked",
+            "viewing": "={{ $('Decide Action').first().json.slot.label }}",
+            "calendar_event_id": "={{ $json.id }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "2c6abf18-6cc6-53fc-8d8c-c8b92b3335a0",
+      "name": "Mark Booked",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2160,
+        220
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ phone: $('Decide Action').first().json.phone, source: $('Decide Action').first().json.source, text: 'Booked. ' + $('Decide Action').first().json.lead.name + ', your viewing is on ' + $('Decide Action').first().json.slot.label + '. An agent will send the address. I will remind you the day before.' }) }}",
+        "options": {}
+      },
+      "id": "7c5bf230-0475-5592-bd04-dcce4fe921e3",
+      "name": "Reply: Booked",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2400,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "specificTime",
+        "dateTime": "={{ DateTime.fromISO($('Decide Action').first().json.slot.start).minus({hours:24}) < $now ? $now.plus({minutes:1}).toISO() : DateTime.fromISO($('Decide Action').first().json.slot.start).minus({hours:24}).toISO() }}"
+      },
+      "id": "f6cf76e8-bf54-5533-8fd0-879e69a1bcf8",
+      "name": "Wait Until Day Before",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2400,
+        420
+      ],
+      "webhookId": "5aaa212f-2171-55e4-a0ba-c363012746ec",
+      "notes": "Holds this execution until the reminder time. For many bookings, replace with a scheduled workflow that reads the Leads sheet."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "818d2d5b-08ad-553e-966a-9a93895269b7",
+              "leftValue": "={{ $('Decide Action').first().json.source }}",
+              "rightValue": "whatsapp",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "870c2d2d-abd2-5336-bdba-ef3697991841",
+      "name": "Is WhatsApp Lead?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2640,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "YOUR_PHONE_NUMBER_ID",
+        "recipientPhoneNumber": "={{ $('Decide Action').first().json.phone }}",
+        "template": "viewing_reminder|en",
+        "components": {
+          "component": [
+            {
+              "type": "body",
+              "bodyParameters": {
+                "parameter": [
+                  {
+                    "type": "text",
+                    "text": "={{ $('Decide Action').first().json.lead.name }}"
+                  },
+                  {
+                    "type": "text",
+                    "text": "={{ $('Decide Action').first().json.slot.label }}"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "id": "18714340-856e-5ad4-8be1-88104cdba6cf",
+      "name": "Send Reminder",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1,
+      "position": [
+        2880,
+        420
+      ],
+      "credentials": {
+        "whatsAppApi": {
+          "id": "REPLACE_ME",
+          "name": "WhatsApp Cloud API account"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "notes": "Uses an approved template (viewing_reminder) because the reminder is sent outside the 24 hour customer service window."
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ phone: $('Decide Action').first().json.phone, source: $('Decide Action').first().json.source, text: 'Please reply with 1, 2 or 3:\\n' + $('Decide Action').first().json.offeredSlots.map(s => s.id + '. ' + s.label).join('\\n') }) }}",
+        "options": {}
+      },
+      "id": "6f93f340-33c2-54af-b5a6-75383463fa1a",
+      "name": "Reply: Pick Again",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1920,
+        -400
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "phone"
+          ],
+          "value": {
+            "phone": "={{ $json.phone }}",
+            "stage": "handover",
+            "handover_reason": "={{ $json.handoverReason }}",
+            "updated_at": "={{ $now.toISO() }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "af8eb07e-1eb2-54b9-a054-493222c0ad42",
+      "name": "Mark Handover",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1920,
+        640
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ ...($('Decide Action').isExecuted ? $('Decide Action').first().json : {}), ...($json.handoverReason ? $json : {}), action: 'handover', handoverReason: $json.handoverReason || ($('Decide Action').isExecuted && $('Decide Action').first().json.handoverReason) || ('Step failed: ' + ($json.error?.message || 'unknown')) }) }}",
+        "options": {}
+      },
+      "id": "517ef7cd-8a5c-50df-a6f5-c461d5877267",
+      "name": "Handover Context",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1680,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "YOUR_PHONE_NUMBER_ID",
+        "recipientPhoneNumber": "YOUR_SALES_TEAM_NUMBER",
+        "textBody": "={{ 'Handover: ' + $('Handover Context').first().json.phone + ' (' + ($('Handover Context').first().json.lead?.name || 'no name') + '). Reason: ' + $('Handover Context').first().json.handoverReason + '. Last message: ' + $('Handover Context').first().json.text }}",
+        "additionalFields": {}
+      },
+      "id": "1f790708-ac5a-5e02-99a2-fed8c3ce2b12",
+      "name": "Alert Sales Team",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1,
+      "position": [
+        2160,
+        640
+      ],
+      "credentials": {
+        "whatsAppApi": {
+          "id": "REPLACE_ME",
+          "name": "WhatsApp Cloud API account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ phone: $('Handover Context').first().json.phone, source: $('Handover Context').first().json.source, text: 'I am passing you to one of our agents now. They can see everything you told me and will reply here shortly.' }) }}",
+        "options": {}
+      },
+      "id": "dc388ede-8134-52e2-bca9-369dbf973ee6",
+      "name": "Reply: Handover",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2400,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c5796122-be57-58e9-a97c-ed4e84b1d4ac",
+              "leftValue": "={{ $json.source }}",
+              "rightValue": "simulator",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "287c034b-e568-5703-aa0b-93470efb4d8a",
+      "name": "From Simulator?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3120,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ replies: [$json.text] }) }}",
+        "options": {}
+      },
+      "id": "9bda113e-3607-59ea-8f7c-3dcef2b0d949",
+      "name": "Respond to Simulator",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        3360,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "YOUR_PHONE_NUMBER_ID",
+        "recipientPhoneNumber": "={{ $json.phone }}",
+        "textBody": "={{ $json.text }}",
+        "additionalFields": {}
+      },
+      "id": "d53f6e7a-0659-5009-9df4-cd43ed762170",
+      "name": "Send WhatsApp Reply",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1,
+      "position": [
+        3360,
+        200
+      ],
+      "credentials": {
+        "whatsAppApi": {
+          "id": "REPLACE_ME",
+          "name": "WhatsApp Cloud API account"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Errors"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "time": "={{ $now.toISO() }}",
+            "phone": "={{ $('From Simulator?').first().json.phone }}",
+            "step": "={{ $prevNode.name }}",
+            "error": "={{ $json.error?.message || JSON.stringify($json.error) }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "b10158d0-400d-521f-aec6-a5232aa7efd6",
+      "name": "Log Send Failure",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3600,
+        300
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "WhatsApp Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simulator Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Message": {
+      "main": [
+        [
+          {
+            "node": "Find Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Lead": {
+      "main": [
+        [
+          {
+            "node": "Build LLM Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sheets Failed: Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build LLM Request": {
+      "main": [
+        [
+          {
+            "node": "LLM Qualify",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM Qualify": {
+      "main": [
+        [
+          {
+            "node": "Decide Action",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "LLM Failed: Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide Action": {
+      "main": [
+        [
+          {
+            "node": "Save Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Lead": {
+      "main": [
+        [
+          {
+            "node": "Route Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Action": {
+      "main": [
+        [
+          {
+            "node": "Reply: Question",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get Busy Times",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply: Pick Again",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Book Viewing",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handover Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Busy Times": {
+      "main": [
+        [
+          {
+            "node": "Pick Free Slots",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handover Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Free Slots": {
+      "main": [
+        [
+          {
+            "node": "Save Offered Slots",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Offered Slots": {
+      "main": [
+        [
+          {
+            "node": "Reply: Slots",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Book Viewing": {
+      "main": [
+        [
+          {
+            "node": "Mark Booked",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handover Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Booked": {
+      "main": [
+        [
+          {
+            "node": "Reply: Booked",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Wait Until Day Before",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait Until Day Before": {
+      "main": [
+        [
+          {
+            "node": "Is WhatsApp Lead?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is WhatsApp Lead?": {
+      "main": [
+        [
+          {
+            "node": "Send Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM Failed: Fallback": {
+      "main": [
+        [
+          {
+            "node": "Handover Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets Failed: Fallback": {
+      "main": [
+        [
+          {
+            "node": "Handover Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handover Context": {
+      "main": [
+        [
+          {
+            "node": "Mark Handover",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Handover": {
+      "main": [
+        [
+          {
+            "node": "Alert Sales Team",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert Sales Team": {
+      "main": [
+        [
+          {
+            "node": "Reply: Handover",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply: Question": {
+      "main": [
+        [
+          {
+            "node": "From Simulator?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply: Slots": {
+      "main": [
+        [
+          {
+            "node": "From Simulator?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply: Booked": {
+      "main": [
+        [
+          {
+            "node": "From Simulator?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply: Pick Again": {
+      "main": [
+        [
+          {
+            "node": "From Simulator?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply: Handover": {
+      "main": [
+        [
+          {
+            "node": "From Simulator?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "From Simulator?": {
+      "main": [
+        [
+          {
+            "node": "Respond to Simulator",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send WhatsApp Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send WhatsApp Reply": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Log Send Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Reminder": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Log Send Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "timezone": "Asia/Dubai"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

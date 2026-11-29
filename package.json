@@ -1,0 +1,13 @@
+{
+  "name": "whatsapp-lead-agent",
+  "version": "1.0.0",
+  "description": "WhatsApp lead qualification and viewing booking agent for a real estate agency. n8n workflow plus an offline browser simulator.",
+  "license": "MIT",
+  "author": "Smarak Kanjilal",
+  "private": true,
+  "engines": { "node": ">=20.12" },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env simulator/server.js",
+    "test": "node --test"
+  }
+}
