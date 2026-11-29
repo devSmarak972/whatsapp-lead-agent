@@ -1,5 +1,10 @@
 # WhatsApp Lead Agent for a Real Estate Agency
 
+![Simulator: chat on the left, lead record and CRM rows filling in on the right](docs/simulator.png)
+
+The website this agent pairs with: https://github.com/devSmarak972/realestate-demo-site
+
+
 A WhatsApp assistant that answers new property leads, asks the qualifying questions, saves each lead to a Google Sheet, books a viewing in Google Calendar, sends a reminder, and hands the chat to a person when it should.
 
 It comes in two parts:
@@ -133,7 +138,12 @@ docs/demo-script.md            90 second recording script
 
 ## About the author
 
-Built by Smarak Kanjilal, an ML engineer who builds AI automation for small businesses. Links: [website](#) | [LinkedIn](#) | [email](#)
+I'm Smarak Kanjilal, an ML and CUDA engineer (M.Tech CSE, IIT Kharagpur, former Applied Scientist intern at Amazon). I build GPU kernels, LLM systems and AI automation for clients, and this repo is one of my public demos.
+
+- Freelancer: https://www.freelancer.com/u/smarakkanjilal
+- Fiverr: https://www.fiverr.com/smarakkanjilal
+- LinkedIn: https://www.linkedin.com/in/smarak-kanjilal-105474222/
+- GitHub: https://github.com/devSmarak972
 
 ## License
 
